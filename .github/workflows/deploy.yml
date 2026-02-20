@@ -1,13 +1,10 @@
 name: Build and Deploy to Page Branch
 
 on:
-  # 每次推送到 main 分支时触发
   push:
     branches: [ main ]
-  # 允许手动触发
   workflow_dispatch:
 
-# 允许写入仓库内容
 permissions:
   contents: write
 
@@ -16,37 +13,50 @@ jobs:
     runs-on: ubuntu-latest
     
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v2
-        with:
-          version: 8
-      
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: '18'
-          cache: 'pnpm'
-      
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-      
-      - name: Build project
-        run: pnpm build
-        env:
-          PUBLIC_EVM_WALLET_ADDRESS: '0x4bFc229A40d41698154336aFF864f61083E76659'
-      
-      - name: Deploy to page branch
-        uses: peaceiris/actions-gh-pages@v3
-        with:
-          github_token: ${{ secrets.GITHUB_TOKEN }}
-          publish_dir: ./dist
-          publish_branch: page
-          force_orphan: true
-          user_name: 'github-actions[bot]'
-          user_email: 'github-actions[bot]@users.noreply.github.com'
-          commit_message: 'Deploy from main branch'
+      - name: Setup and Deploy
+        shell: bash
+        run: |
+          # 克隆仓库
+          git clone --depth=1 https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git repo
+          cd repo
+          
+          # 配置git
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          
+          # 安装pnpm
+          curl -fsSL https://get.pnpm.io/install.sh | sh -
+          export PNPM_HOME="$HOME/.local/share/pnpm"
+          export PATH="$PNPM_HOME:$PATH"
+          
+          # 安装依赖
+          pnpm install --frozen-lockfile
+          
+          # 构建项目
+          export PUBLIC_EVM_WALLET_ADDRESS='0x4bFc229A40d41698154336aFF864f61083E76659'
+          pnpm build
+          
+          # 保存构建产物
+          cp -r dist /tmp/dist-output
+          
+          # 切换到page分支
+          git fetch origin page 2>/dev/null || git checkout --orphan page
+          git checkout page 2>/dev/null || git checkout --orphan page
+          
+          # 清空工作目录
+          git rm -rf . 2>/dev/null || true
+          rm -rf * .* 2>/dev/null || true
+          
+          # 复制构建产物
+          cp -r /tmp/dist-output/* .
+          touch .nojekyll
+          
+          # 提交并推送
+          git add -A
+          if git diff --staged --quiet; then
+            echo "No changes to deploy"
+          else
+            git commit -m "Deploy: $(date +'%Y-%m-%d %H:%M:%S')"
+            git push https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git page --force
+            echo "Deployment successful!"
+          fi
